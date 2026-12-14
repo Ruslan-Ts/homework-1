@@ -1,4 +1,5 @@
 import type {
+  NamedApiResource,
   Pokemon,
   PokemonApiResponse,
   PokemonListResponse,
@@ -48,20 +49,13 @@ function toPokemon(data: PokemonApiResponse): Pokemon {
   }
 }
 
-export async function fetchPokemonPage(
-  offset: number,
-  limit: number,
+async function fetchDetails(
+  resources: NamedApiResource[],
   signal?: AbortSignal,
-): Promise<PokemonPage> {
-  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
-  const list = await getJson<PokemonListResponse>(
-    `${API_BASE_URL}/pokemon?${params}`,
-    signal,
-  )
-
+): Promise<Pokemon[]> {
   // One failed detail request must not hide the rest of the page.
   const settled = await Promise.allSettled(
-    list.results.map((item) => getJson<PokemonApiResponse>(item.url, signal)),
+    resources.map((item) => getJson<PokemonApiResponse>(item.url, signal)),
   )
   const details: PokemonApiResponse[] = []
   const failures: unknown[] = []
@@ -75,10 +69,56 @@ export async function fetchPokemonPage(
     console.warn(`Skipped ${failures.length} Pokémon that failed to load`, failures)
   }
 
+  return details.map(toPokemon)
+}
+
+export async function fetchPokemonPage(
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<PokemonPage> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+  const list = await getJson<PokemonListResponse>(
+    `${API_BASE_URL}/pokemon?${params}`,
+    signal,
+  )
+
+  const items = await fetchDetails(list.results, signal)
+
   return {
-    items: details.map(toPokemon),
+    items,
     total: list.count,
     hasMore: list.next !== null,
     nextOffset: offset + list.results.length,
+  }
+}
+
+// PokeAPI has no partial name search, so the full name list (about 1350
+// entries, one cached request) is filtered on the client.
+const ALL_POKEMON_LIMIT = 100000
+
+export async function searchPokemonByName(
+  query: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<PokemonPage> {
+  const needle = query.trim().toLowerCase()
+  const params = new URLSearchParams({ limit: String(ALL_POKEMON_LIMIT) })
+  const list = await getJson<PokemonListResponse>(
+    `${API_BASE_URL}/pokemon?${params}`,
+    signal,
+  )
+
+  const matches = list.results.filter((item) => item.name.includes(needle))
+  const slice = matches.slice(offset, offset + limit)
+  const items = slice.length > 0 ? await fetchDetails(slice, signal) : []
+  const nextOffset = offset + slice.length
+
+  return {
+    items,
+    total: matches.length,
+    hasMore: nextOffset < matches.length,
+    nextOffset,
   }
 }

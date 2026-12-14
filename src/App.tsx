@@ -1,9 +1,13 @@
+import { useState } from 'react'
 import { PokemonGrid } from './components/PokemonGrid'
+import { SearchField } from './components/SearchField'
 import { PAGE_SIZE, usePokemonCatalog } from './hooks/usePokemonCatalog'
 
 function App() {
-  const { items, total, hasMore, status, loadMore, retry } = usePokemonCatalog()
+  const [query, setQuery] = useState('')
+  const { items, total, hasMore, status, loadMore, retry } = usePokemonCatalog(query)
   const isLoading = status === 'loading'
+  const isSearch = query !== ''
 
   return (
     <div className="min-h-screen bg-gray-100">
@@ -15,9 +19,13 @@ function App() {
       </header>
 
       <main className="mx-auto max-w-screen-2xl px-4 py-6 sm:px-6" aria-busy={isLoading}>
+        <SearchField onSearch={setQuery} />
+
         <p className="mb-4 text-sm text-gray-600" aria-live="polite">
           {total !== null
-            ? `Показано ${items.length} з ${total}`
+            ? isSearch
+              ? `Знайдено ${total}`
+              : `Показано ${items.length} з ${total}`
             : status === 'loading'
               ? 'Завантаження…'
               : null}
@@ -51,7 +59,11 @@ function App() {
             </button>
           )}
 
-          {status === 'success' && !hasMore && (
+          {status === 'success' && isSearch && total === 0 && (
+            <p className="text-sm text-gray-600">Покемонів з імʼям «{query}» не знайдено.</p>
+          )}
+
+          {status === 'success' && !isSearch && !hasMore && (
             <p className="text-sm text-gray-500">Це всі покемони.</p>
           )}
         </div>

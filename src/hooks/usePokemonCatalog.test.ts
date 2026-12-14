@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Pokemon, PokemonPage } from '../types/pokemon'
 import { usePokemonCatalog } from './usePokemonCatalog'
 
-vi.mock('../api/pokeapi', () => ({ fetchPokemonPage: vi.fn() }))
-const { fetchPokemonPage } = await import('../api/pokeapi')
+vi.mock('../api/pokeapi', () => ({ fetchPokemonPage: vi.fn(), searchPokemonByName: vi.fn() }))
+const { fetchPokemonPage, searchPokemonByName } = await import('../api/pokeapi')
 const fetchMock = vi.mocked(fetchPokemonPage)
+const searchMock = vi.mocked(searchPokemonByName)
 
 function makePage(offset: number, size: number): PokemonPage {
   const items: Pokemon[] = Array.from({ length: size }, (_, i) => ({
@@ -22,6 +23,7 @@ function makePage(offset: number, size: number): PokemonPage {
 
 afterEach(() => {
   fetchMock.mockReset()
+  searchMock.mockReset()
 })
 
 describe('usePokemonCatalog', () => {
@@ -61,5 +63,41 @@ describe('usePokemonCatalog', () => {
     await waitFor(() => expect(result.current.items).toHaveLength(4))
 
     expect(fetchMock).toHaveBeenLastCalledWith(3, expect.any(Number), expect.any(AbortSignal))
+  })
+
+  it('replaces the catalog with search results when the query changes', async () => {
+    fetchMock.mockImplementation(async (offset) => makePage(offset, 2))
+    searchMock.mockImplementation(async () => ({
+      ...makePage(40, 1),
+      total: 1,
+      hasMore: false,
+      nextOffset: 1,
+    }))
+    const { result, rerender } = renderHook(({ query }) => usePokemonCatalog(query), {
+      initialProps: { query: '' },
+    })
+    await waitFor(() => expect(result.current.items).toHaveLength(2))
+
+    rerender({ query: 'pika' })
+    await waitFor(() => expect(result.current.items.map((p) => p.id)).toEqual([41]))
+
+    expect(searchMock).toHaveBeenLastCalledWith('pika', 0, expect.any(Number), expect.any(AbortSignal))
+    expect(result.current.total).toBe(1)
+  })
+
+  it('reports success with no items when nothing matches', async () => {
+    searchMock.mockImplementation(async () => ({
+      items: [],
+      total: 0,
+      hasMore: false,
+      nextOffset: 0,
+    }))
+    const { result } = renderHook(() => usePokemonCatalog('zzz'))
+
+    await waitFor(() => expect(result.current.status).toBe('success'))
+
+    expect(result.current.items).toEqual([])
+    expect(result.current.total).toBe(0)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

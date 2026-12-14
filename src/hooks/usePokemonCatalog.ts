@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchPokemonPage } from '../api/pokeapi'
+import { fetchPokemonPage, searchPokemonByName } from '../api/pokeapi'
 import type { Pokemon } from '../types/pokemon'
 
 export const PAGE_SIZE = 20
@@ -28,15 +28,27 @@ interface PageRequest {
   attempt: number
 }
 
-export function usePokemonCatalog() {
+/** Without a query it pages through the catalog; with one, through the name matches. */
+export function usePokemonCatalog(query = '') {
   const [state, setState] = useState<CatalogState>(initialState)
   const [request, setRequest] = useState<PageRequest>({ offset: 0, attempt: 0 })
+
+  // A new query starts a new list from the first page.
+  const [prevQuery, setPrevQuery] = useState(query)
+  if (query !== prevQuery) {
+    setPrevQuery(query)
+    setState(initialState)
+    setRequest({ offset: 0, attempt: 0 })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
     const { offset } = request
+    const loadPage = query.trim()
+      ? searchPokemonByName(query, offset, PAGE_SIZE, controller.signal)
+      : fetchPokemonPage(offset, PAGE_SIZE, controller.signal)
 
-    fetchPokemonPage(offset, PAGE_SIZE, controller.signal).then(
+    loadPage.then(
       (page) => {
         // A superseded request can still resolve, e.g. from the cache.
         if (controller.signal.aborted) return
@@ -56,7 +68,7 @@ export function usePokemonCatalog() {
     )
 
     return () => controller.abort()
-  }, [request])
+  }, [request, query])
 
   const loadMore = useCallback(() => {
     if (state.status === 'loading' || !state.hasMore) return
