@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { PokemonGrid } from './components/PokemonGrid'
+import { PokemonModal } from './components/PokemonModal'
 import { SearchField } from './components/SearchField'
 import { ThemeToggle } from './components/ThemeToggle'
 import { PAGE_SIZE, usePokemonCatalog } from './hooks/usePokemonCatalog'
+import { useSelectedPokemon } from './hooks/useSelectedPokemon'
 import { useTheme } from './hooks/useTheme'
 
 function App() {
@@ -11,9 +13,10 @@ function App() {
   const { items, total, hasMore, status, loadMore, retry } = usePokemonCatalog(query)
   const isLoading = status === 'loading'
   const isSearch = query !== ''
+  const { selectedId, open, replace, close } = useSelectedPokemon()
 
   return (
-    <div className="min-h-screen bg-gray-100 dark:bg-gray-950">
+    <div className="min-h-screen bg-gray-100 dark:bg-gray-950" inert={selectedId !== null}>
       <header className="bg-red-600 text-white shadow dark:bg-red-800">
         <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-4 px-4 py-6 sm:px-6">
           <div>
@@ -37,7 +40,7 @@ function App() {
               : null}
         </p>
 
-        <PokemonGrid items={items} skeletonCount={isLoading ? PAGE_SIZE : 0} />
+        <PokemonGrid items={items} skeletonCount={isLoading ? PAGE_SIZE : 0} onSelect={open} />
 
         <div className="mt-8 flex flex-col items-center gap-3" aria-live="polite">
           {status === 'error' && (
@@ -86,6 +89,9 @@ function App() {
           PokeAPI
         </a>
       </footer>
+
+      {/* Portalled to <body>, so it stays outside this inert page. */}
+      <PokemonModal pokemonId={selectedId} onClose={close} onSelect={replace} />
     </div>
   )
 }

@@ -1,9 +1,15 @@
 import type {
+  ChainLinkApiResponse,
+  EvolutionChainApiResponse,
+  EvolutionStage,
   NamedApiResource,
   Pokemon,
   PokemonApiResponse,
+  PokemonDetails,
+  PokemonDetailsApiResponse,
   PokemonListResponse,
   PokemonPage,
+  PokemonSpeciesApiResponse,
 } from '../types/pokemon'
 
 export const API_BASE_URL = 'https://pokeapi.co/api/v2'
@@ -121,4 +127,103 @@ export async function searchPokemonByName(
     hasMore: nextOffset < matches.length,
     nextOffset,
   }
+}
+
+/** Last path segment of a resource URL, e.g. .../pokemon-species/133/ → 133. */
+function idFromUrl(url: string): number {
+  return Number(url.split('/').filter(Boolean).at(-1))
+}
+
+const cleanText = (text: string) =>
+  text
+    .replace(/\u00ad\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** "generation-iv" → "IV". */
+const formatGeneration = (name: string) => name.replace(/^generation-/, '').toUpperCase()
+
+function speciesFields(species: PokemonSpeciesApiResponse): Partial<PokemonDetails> {
+  const fields: Partial<PokemonDetails> = {}
+  const english = (entry: { language: NamedApiResource }) => entry.language.name === 'en'
+
+  const description = cleanText(species.flavor_text_entries.filter(english).at(-1)?.flavor_text ?? '')
+  if (description) fields.description = description
+  const genus = species.genera.find(english)?.genus.trim()
+  if (genus) fields.genus = genus
+  if (species.generation) fields.generation = formatGeneration(species.generation.name)
+  if (species.habitat) fields.habitat = species.habitat.name
+  if (species.capture_rate !== null) fields.captureRate = species.capture_rate
+  return fields
+}
+
+function collectSpeciesIds(link: ChainLinkApiResponse): number[] {
+  return [idFromUrl(link.species.url), ...link.evolves_to.flatMap(collectSpeciesIds)]
+}
+
+async function fetchEvolution(
+  url: string,
+  signal?: AbortSignal,
+): Promise<EvolutionStage | undefined> {
+  const { chain } = await getJson<EvolutionChainApiResponse>(url, signal)
+  const ids = collectSpeciesIds(chain)
+  if (ids.length < 2) return undefined
+
+  // Stage images come from each default Pokémon; a failed one only loses its image.
+  const settled = await Promise.allSettled(
+    ids.map((id) => getJson<PokemonApiResponse>(`${API_BASE_URL}/pokemon/${id}/`, signal)),
+  )
+  const images = new Map<number, string>()
+  settled.forEach((result, i) => {
+    const imageUrl = result.status === 'fulfilled' ? toPokemon(result.value).imageUrl : null
+    if (imageUrl) images.set(ids[i], imageUrl)
+  })
+
+  const toStage = (link: ChainLinkApiResponse): EvolutionStage => {
+    const id = idFromUrl(link.species.url)
+    const imageUrl = images.get(id)
+    return {
+      id,
+      name: link.species.name,
+      ...(imageUrl ? { imageUrl } : {}),
+      evolvesTo: link.evolves_to.map(toStage),
+    }
+  }
+  return toStage(chain)
+}
+
+/**
+ * Pokémon, species and evolution chain for the details dialog. Only the
+ * Pokémon request is required: without species or chain those parts are left out.
+ */
+export async function fetchPokemonDetails(
+  id: number,
+  signal?: AbortSignal,
+): Promise<PokemonDetails> {
+  // Same URL as the list results, so a loaded card comes from the cache.
+  const data = await getJson<PokemonDetailsApiResponse>(`${API_BASE_URL}/pokemon/${id}/`, signal)
+
+  const details: PokemonDetails = {
+    ...toPokemon(data),
+    abilities: [...data.abilities]
+      .sort((a, b) => a.slot - b.slot)
+      .map((a) => ({ name: a.ability.name, hidden: a.is_hidden })),
+  }
+  if (data.base_experience !== null) details.baseExperience = data.base_experience
+  const shiny = data.sprites.other?.['official-artwork']?.front_shiny
+  if (shiny) details.shinyImageUrl = shiny
+
+  try {
+    const species = await getJson<PokemonSpeciesApiResponse>(data.species.url, signal)
+    Object.assign(details, speciesFields(species))
+    if (species.evolution_chain) {
+      const evolution = await fetchEvolution(species.evolution_chain.url, signal)
+      if (evolution) details.evolution = evolution
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    console.warn(`Species data for Pokémon ${id} failed to load`, error)
+  }
+
+  return details
 }

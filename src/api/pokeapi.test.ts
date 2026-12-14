@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { API_BASE_URL, fetchPokemonPage, searchPokemonByName } from './pokeapi'
+import {
+  API_BASE_URL,
+  fetchPokemonDetails,
+  fetchPokemonPage,
+  searchPokemonByName,
+} from './pokeapi'
 
 function pokemonJson(id: number) {
   return {
@@ -113,5 +118,136 @@ describe('searchPokemonByName', () => {
     expect(page).toEqual({ items: [], total: 0, hasMore: false, nextOffset: 0 })
     const detailCalls = fetchMock.mock.calls.filter(([url]) => !url.includes('?'))
     expect(detailCalls).toHaveLength(0)
+  })
+})
+
+// Details tests use ids 900+, so the module cache never overlaps with other tests.
+const SPECIES_URL = (id: number) => `${API_BASE_URL}/pokemon-species/${id}/`
+const CHAIN_URL = `${API_BASE_URL}/evolution-chain/950/`
+
+function detailJson(id: number) {
+  return {
+    ...pokemonJson(id),
+    base_experience: null,
+    abilities: [
+      { is_hidden: false, slot: 1, ability: { name: 'run-away', url: '' } },
+      { is_hidden: true, slot: 3, ability: { name: 'anticipation', url: '' } },
+    ],
+    species: { name: `pokemon-${id}`, url: SPECIES_URL(id) },
+    sprites: {
+      front_default: null,
+      other: { 'official-artwork': { front_default: `https://art.test/${id}.png`, front_shiny: null } },
+    },
+  }
+}
+
+function speciesJson(id: number) {
+  return {
+    capture_rate: 45,
+    habitat: null,
+    generation: { name: 'generation-iv', url: '' },
+    genera: [
+      { genus: 'Evolutionspokémon', language: { name: 'de', url: '' } },
+      { genus: 'Evolution Pokémon', language: { name: 'en', url: '' } },
+    ],
+    flavor_text_entries: [
+      { flavor_text: 'Old\ftext.', language: { name: 'en', url: '' } },
+      { flavor_text: 'Its genetic\fmakeup is un\u00ad\nstable.\nIt  evolves.', language: { name: 'en', url: '' } },
+      { flavor_text: 'Deutsch.', language: { name: 'de', url: '' } },
+    ],
+    evolution_chain: { url: CHAIN_URL },
+    id,
+  }
+}
+
+const chainJson = {
+  chain: {
+    species: { name: 'pokemon-950', url: SPECIES_URL(950) },
+    evolves_to: [
+      { species: { name: 'pokemon-951', url: SPECIES_URL(951) }, evolves_to: [] },
+      { species: { name: 'pokemon-952', url: SPECIES_URL(952) }, evolves_to: [] },
+    ],
+  },
+}
+
+function mockDetailsApi(failing: string[] = []) {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (failing.some((part) => url.includes(part))) return new Response('Error', { status: 500 })
+    const id = Number(url.split('/').at(-2))
+    if (url.includes('/pokemon-species/')) return Response.json(speciesJson(id))
+    if (url.includes('/evolution-chain/')) return Response.json(chainJson)
+    return Response.json(detailJson(id))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function containsNull(value: unknown): boolean {
+  if (value === null || value === undefined) return true
+  if (Array.isArray(value)) return value.some(containsNull)
+  if (typeof value === 'object') return Object.values(value).some(containsNull)
+  return false
+}
+
+describe('fetchPokemonDetails', () => {
+  it('maps the Pokémon, species and evolution chain', async () => {
+    mockDetailsApi()
+
+    const details = await fetchPokemonDetails(951)
+
+    expect(details.name).toBe('pokemon-951')
+    expect(details.abilities).toEqual([
+      { name: 'run-away', hidden: false },
+      { name: 'anticipation', hidden: true },
+    ])
+    expect(details.genus).toBe('Evolution Pokémon')
+    expect(details.generation).toBe('IV')
+    expect(details.captureRate).toBe(45)
+    expect(details.evolution).toEqual({
+      id: 950,
+      name: 'pokemon-950',
+      imageUrl: 'https://art.test/950.png',
+      evolvesTo: [
+        { id: 951, name: 'pokemon-951', imageUrl: 'https://art.test/951.png', evolvesTo: [] },
+        { id: 952, name: 'pokemon-952', imageUrl: 'https://art.test/952.png', evolvesTo: [] },
+      ],
+    })
+  })
+
+  it('uses the latest English description without control characters', async () => {
+    mockDetailsApi()
+
+    const details = await fetchPokemonDetails(952)
+
+    expect(details.description).toBe('Its genetic makeup is unstable. It evolves.')
+  })
+
+  it('leaves out fields that are null in the API instead of keeping null', async () => {
+    mockDetailsApi()
+
+    const details = await fetchPokemonDetails(953)
+
+    expect('habitat' in details).toBe(false)
+    expect('baseExperience' in details).toBe(false)
+    expect('shinyImageUrl' in details).toBe(false)
+    expect(containsNull(details)).toBe(false)
+  })
+
+  it('keeps the Pokémon when the species request fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mockDetailsApi(['/pokemon-species/954/'])
+
+    const details = await fetchPokemonDetails(954)
+
+    expect(details.name).toBe('pokemon-954')
+    expect(details.description).toBeUndefined()
+    expect(details.evolution).toBeUndefined()
+    expect(containsNull(details)).toBe(false)
+  })
+
+  it('rejects when the Pokémon request fails', async () => {
+    mockDetailsApi(['/pokemon/955/'])
+
+    await expect(fetchPokemonDetails(955)).rejects.toThrow('500')
   })
 })

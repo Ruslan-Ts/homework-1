@@ -1,18 +1,21 @@
 import { useState } from 'react'
 import type { Pokemon } from '../types/pokemon'
 import { StatBar } from './StatBar'
+import { formatId, formatName } from '../utils/format'
 import { TypeBadge } from './TypeBadge'
 
-const formatId = (id: number) => `#${String(id).padStart(3, '0')}`
-const formatName = (name: string) => name.replace(/-/g, ' ')
+interface PokemonCardProps {
+  pokemon: Pokemon
+  onSelect: (id: number) => void
+}
 
-export function PokemonCard({ pokemon }: { pokemon: Pokemon }) {
+export function PokemonCard({ pokemon, onSelect }: PokemonCardProps) {
   const [imageFailed, setImageFailed] = useState(false)
   const name = formatName(pokemon.name)
   const showImage = pokemon.imageUrl !== null && !imageFailed
 
   return (
-    <article className="flex h-full flex-col rounded-2xl bg-white p-4 shadow-sm ring-1 ring-gray-200 transition dark:bg-gray-900 dark:ring-gray-800 hover:-translate-y-0.5 hover:shadow-md">
+    <article className="relative flex h-full flex-col rounded-2xl bg-white p-4 shadow-sm ring-1 ring-gray-200 transition dark:bg-gray-900 dark:ring-gray-800 hover:-translate-y-0.5 hover:shadow-md has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-red-500">
       <div className="flex aspect-square items-center justify-center rounded-xl bg-gray-50 dark:bg-gray-800">
         {showImage ? (
           <img
@@ -32,7 +35,21 @@ export function PokemonCard({ pokemon }: { pokemon: Pokemon }) {
 
       <header className="mt-3">
         <p className="text-xs font-semibold tabular-nums text-gray-400 dark:text-gray-500">{formatId(pokemon.id)}</p>
-        <h2 className="text-lg font-bold capitalize leading-tight text-gray-900 dark:text-gray-100">{name}</h2>
+        <h2 className="text-lg font-bold capitalize leading-tight text-gray-900 dark:text-gray-100">
+          {/* The ::after covers the whole card, so a click anywhere opens the details. */}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              // Safari does not focus a clicked button; the dialog returns focus here.
+              event.currentTarget.focus()
+              onSelect(pokemon.id)
+            }}
+            className="cursor-pointer text-left capitalize after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
+          >
+            {name}
+          </button>
+        </h2>
       </header>
 
       <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Типи">
